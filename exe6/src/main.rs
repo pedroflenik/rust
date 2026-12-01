@@ -183,13 +183,33 @@ fn gerar_chaves_rsa() -> (BigInt,BigInt,BigInt){
 }
 
 
+fn potencia_mod(base: &BigInt, potencia: &BigInt, m: &BigInt) -> BigInt {
+    if *m == BigInt::from(1) {
+        return BigInt::from(0);
+    }
 
-fn criptografar(chave:(&BigInt, &BigInt)){
+    let mut res = BigInt::from(1);
+    let mut base = base % m;
+    let mut exp = potencia.clone();
+    let two = 2.to_bigint().unwrap();
 
+    while exp > BigInt::from(0) {
+        if (&exp & BigInt::from(1)) == BigInt::from(1) {
+            res = (&res * &base) % m;
+        }
+        base = (&base * &base) % m;
+        exp /= &two;
+    }
+
+    res
 }
 
-fn descriptografar(chave: (&BigInt, &BigInt)){
-    
+fn criptografar(chave:(&BigInt, &BigInt), text_numerico: BigInt) -> BigInt{
+    return potencia_mod(&text_numerico, chave.1, chave.0);
+}
+
+fn descriptografar(chave:(&BigInt, &BigInt), text_numerico: BigInt)  -> BigInt {
+    return potencia_mod(&text_numerico, chave.1, chave.0);
 }
 
 fn main() {
@@ -202,10 +222,13 @@ fn main() {
 
     let chave_publica: (&BigInt, &BigInt);
     let chave_privada: (&BigInt, &BigInt);
-
+    // Chave publica = (n,e)
+    // Chave privada = (n,d)
     (n,e,d) = gerar_chaves_rsa();
 
-
+    chave_publica = (&n,&e);
+    chave_privada = (&n, &d);
+    
     print!("{} \n {} \n {} \n",n,e,d);
     // let mut n1 = r.random_bigint(2048);
     // let mut n2 = r.random_bigint(2048);
