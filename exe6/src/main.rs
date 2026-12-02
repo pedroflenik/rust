@@ -18,8 +18,27 @@ use std::io::BufReader;
 use rand::{Rng, rng};
 use rand::{SeedableRng, rngs::SmallRng};
 use num_bigint::*;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+
+fn ler_arquivo(nome_arquivo: &str) -> Result<String,io::Error>{
+    let mut conteudo: String = String::new();
+    let mut arquivo = File::open(nome_arquivo)?;
+    arquivo.read_to_string(&mut conteudo)?;
+    Ok(conteudo)
+}
 
 
+const PEQUENOS: [u32; 15] = [3,5,7,11,13,17,19,23,29,31,37,41,43,47,53];
+
+fn tem_fator_pequeno(n: &BigInt) -> bool {
+    for &p in PEQUENOS.iter() {
+        let pb = BigInt::from(p);
+        if n == &pb { return false; }
+        if n % &pb == BigInt::from(0) { return true; }
+    }
+    false
+}
 
 fn eh_primo_forca_bruta(n: u128) -> bool{
     if n <= 1{
@@ -38,6 +57,10 @@ fn eh_primo_forca_bruta(n: u128) -> bool{
         }
     }
     true
+}
+
+fn quebrar_forca_bruta(chave:(&BigInt, &BigInt)){
+    
 }
 
 fn modulo_inverso(n: &BigInt, m: &BigInt) -> Option<BigInt> {
@@ -60,40 +83,58 @@ fn modulo_inverso(n: &BigInt, m: &BigInt) -> Option<BigInt> {
 }
 
 /// N -> Valor a ser testado | k -> numero repetiçoes
-fn eh_primo_probabilistico(n: &BigInt, k: u32) -> bool { // TODO: Trocar para miller rabin
+fn eh_primo_probabilistico(n: &BigInt, k: u32) -> bool {
+    let um = BigInt::from(1);
     let dois = BigInt::from(2);
     let tres = BigInt::from(3);
 
-    if *n <= BigInt::from(1) {
+    if *n <= um {
         return false;
     }
     if *n == dois || *n == tres {
         return true;
     }
-   
-
     if n % &dois == BigInt::from(0) {
         return false;
     }
 
-    let mut r = rng();
-    let exp = n - BigInt::from(1);
-    let limite_max = n - &dois; 
-    let bits = n.bits();
+    let n_menos_um = n - &um;
+    let mut d = n_menos_um.clone();
+    let mut s: u32 = 0;
 
-    for _ in 0..k {
-        
-        let x = loop {
-            let candidato = r.random_bigint(bits as u64);
+    while &d % &dois == BigInt::from(0) {
+        d /= &dois;
+        s += 1;
+    }
+
+    let limite_max = n - &dois;
+    let bits = n.bits();
+    let mut r = rng();
+
+    'bases: for _ in 0..k {
+        let a = loop {
+            let candidato = r.random_bigint_range(&dois, &limite_max);
             if candidato >= dois && candidato <= limite_max {
                 break candidato;
             }
         };
 
-        let res = x.modpow(&exp, n);
-        if res != BigInt::from(1) {
-            return false;
+        let mut x = a.modpow(&d, n);
+        if x == um || x == n_menos_um {
+            continue 'bases;
         }
+
+        for _ in 1..s {
+            x = x.modpow(&dois, n);
+            if x == n_menos_um {
+                continue 'bases;
+            }
+            if x == um {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     true
@@ -129,28 +170,42 @@ fn euclides_estendido(n1: &BigInt, n2: &BigInt) -> (BigInt, BigInt, BigInt) {
 }
 
 
-fn gerar_primo(tamanho_primos: u64) -> BigInt{
+fn gerar_primo(tamanho_primos: u64) -> Option<BigInt>{
     let mut r = rng();
     let mut primo = r.random_bigint(tamanho_primos);
+    let mut counter:usize = 0;
 
     if &primo % 2 == BigInt::from(0){
         primo += 1;
     }
 
-    while eh_primo_probabilistico(&primo, 60) == false{
+    while tem_fator_pequeno(&primo) || !eh_primo_probabilistico(&primo, 10) {
         primo += 2;
+        counter+=1;
+        if counter == 10000{
+            println!("Break\n");
+            return  None;
+        }
     }
 
-    primo
+    Some(primo)
 }
 
 fn gerar_chaves_rsa() -> (BigInt,BigInt,BigInt){
-    let tamanho_primos: u64 = 1024;
+    let tamanho_primos: u64 = 64;
     let mut r = rng();
-    let p: BigInt = gerar_primo(tamanho_primos);
-    let q: BigInt = gerar_primo(tamanho_primos);
+    let mut pp: Option<BigInt> = gerar_primo(tamanho_primos);
+    while pp == None{
+        pp = gerar_primo(tamanho_primos);
+    }
+    let p = pp.unwrap().clone();
+    let mut qq: Option<BigInt> = gerar_primo(tamanho_primos);
+    while qq == None{
+        qq = gerar_primo(tamanho_primos);
+    }
+    let q = qq.unwrap().clone();
 
-
+    println!("Primos gerados\n");
     let n:BigInt = &p * &q;
 
     let etf: BigInt = (&p - 1) * (&q - 1);
@@ -212,6 +267,84 @@ fn descriptografar(chave:(&BigInt, &BigInt), text_numerico: BigInt)  -> BigInt {
     return potencia_mod(&text_numerico, chave.1, chave.0);
 }
 
+fn ler_bytes_arquivo(nome_arquivo: &str) -> io::Result<Vec<u8>> {
+    let mut arquivo = File::open(nome_arquivo)?;
+    let mut buffer = Vec::new();
+    arquivo.read_to_end(&mut buffer)?;
+    Ok(buffer)
+}
+
+fn criptografar_arquivo(nome_arquivo: &str,arquivo_saida: &str, chave:(&BigInt, &BigInt)) -> io::Result<()>{
+   
+    // 1 - Dividir chunk da mensagem
+    // 2 - Converter chunk para valor númerico
+    // 3 - Criptografar
+    // 4 - Dar append da parte criptografada  no arquivo de saida.
+
+    let n = chave.0;
+    let bytes_arquivo = ler_bytes_arquivo(nome_arquivo)?;
+     let bits = n.bits() as usize;
+    let tam_bloco = (bits - 1) / 8;
+    
+
+    let mut saida = File::create(arquivo_saida)?;
+
+    let tamanho_original = bytes_arquivo.len() as u64;
+    saida.write_all(&tamanho_original.to_be_bytes())?;
+
+    for chunk in bytes_arquivo.chunks(tam_bloco){
+        let  m = BigInt::from_bytes_be(Sign::Plus, chunk);
+
+        let criptografado = criptografar(chave, m);
+        let criptografado_bytes  = criptografado.to_bytes_be();
+
+        if criptografado_bytes.1.len() < tam_bloco {
+            saida.write_all(&vec![0u8; tam_bloco - criptografado_bytes.1.len()])?;
+        }
+        saida.write_all(&criptografado_bytes.1)?;
+        
+
+    }
+
+    Ok(())
+}
+
+
+fn descriptografar_arquivo(arquivo_criptografado: &str, arquivo_saida: &str,chave_privada: (&BigInt, &BigInt)) -> io::Result<()> {
+    let mut entrada = File::open(arquivo_criptografado)?;
+    let n = chave_privada.0;
+
+    let mut len_buf = [0u8; 8];
+    entrada.read_exact(&mut len_buf)?;
+    let tamanho_original = u64::from_be_bytes(len_buf) as usize;
+
+    let tam_bloco_saida = ((n.bits() as usize) + 7) / 8;
+    let mut buf_bloco = vec![0u8; tam_bloco_saida];
+    let mut bytes_remontados: Vec<u8> = Vec::with_capacity(tamanho_original);
+
+    loop {
+        match entrada.read_exact(&mut buf_bloco) {
+            Ok(()) => {
+                let c = BigInt::from_bytes_be(Sign::Plus, &buf_bloco);
+                let m = descriptografar(chave_privada, c);
+                let (_, mut bloco_bytes) = m.to_bytes_be();
+
+                if bloco_bytes.is_empty() && m == BigInt::from(0) {
+                    bloco_bytes.push(0);
+                }
+
+                bytes_remontados.extend_from_slice(&bloco_bytes);
+            }
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(e),
+        }
+    }
+
+    bytes_remontados.truncate(tamanho_original);
+
+    fs::write(arquivo_saida, &bytes_remontados)?;
+    Ok(())
+}
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mut r = rng();
@@ -224,12 +357,18 @@ fn main() {
     let chave_privada: (&BigInt, &BigInt);
     // Chave publica = (n,e)
     // Chave privada = (n,d)
+    print!("Gerando chaves\n");
     (n,e,d) = gerar_chaves_rsa();
 
     chave_publica = (&n,&e);
     chave_privada = (&n, &d);
-    
+
+    print!("Criptografando\n");
+    criptografar_arquivo("entrada.txt", "saidaTeste.txt", chave_publica);
     print!("{} \n {} \n {} \n",n,e,d);
+
+    print!("Descriptografando\n");
+    descriptografar_arquivo("saidaTeste.txt", "saidaLimpa.txt", chave_privada);
     // let mut n1 = r.random_bigint(2048);
     // let mut n2 = r.random_bigint(2048);
 
