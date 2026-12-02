@@ -289,14 +289,17 @@ fn gerar_chaves_rsa(tamanho_primos: u64) -> (BigInt,BigInt,BigInt){
     
     let mut r = rng();
     let mut pp: Option<BigInt> = gerar_primo(tamanho_primos);
+
     while pp == None{
         pp = gerar_primo(tamanho_primos);
     }
+
     let p = pp.unwrap().clone();
     let mut qq: Option<BigInt> = gerar_primo(tamanho_primos);
     while qq == None{
         qq = gerar_primo(tamanho_primos);
     }
+
     let q = qq.unwrap().clone();
 
     println!("Primos gerados\n");
@@ -306,6 +309,7 @@ fn gerar_chaves_rsa(tamanho_primos: u64) -> (BigInt,BigInt,BigInt){
 
     let low = BigInt::from(2);
     let high = etf.clone();
+
     let mut mdc = BigInt::ZERO;
 
     let mut e = r.random_bigint_range(&low, &high);
@@ -387,6 +391,7 @@ fn criptografar_arquivo(nome_arquivo: &str,arquivo_saida: &str, chave:(&BigInt, 
     assert!(tam_claro >= 1, "n pequeno demais: use primos maiores");
 
     let mut saida = File::create(arquivo_saida)?;
+
     saida.write_all(&(bytes_arquivo.len() as u64).to_be_bytes())?;
 
     for chunk in bytes_arquivo.chunks(tam_claro) {
@@ -407,7 +412,7 @@ fn descriptografar_arquivo(arquivo_criptografado: &str, arquivo_saida: &str,chav
     let mut entrada = File::open(arquivo_criptografado)?;
     let n = chave_privada.0;
 
-     let (tam_claro, tam_cifrado) = tamanhos_bloco(chave_privada.0);
+    let (tam_claro, tam_cifrado) = tamanhos_bloco(chave_privada.0);
 
     let mut len_buf = [0u8; 8];
     entrada.read_exact(&mut len_buf)?;
@@ -418,18 +423,20 @@ fn descriptografar_arquivo(arquivo_criptografado: &str, arquivo_saida: &str,chav
 
     while resultado.len() < tamanho_original {
         entrada.read_exact(&mut buf_bloco)?;
+
         let c = BigInt::from_bytes_be(Sign::Plus, &buf_bloco);
         let m = descriptografar(chave_privada, c);
         let (_, m_bytes) = m.to_bytes_be();
 
-        // quantos bytes este bloco deve ter (o último pode ser menor)
+        // quantos bytes este bloco deve ter LEMBRARR que o último pode ser menor
         let restante = tamanho_original - resultado.len();
         let tam_esperado = tam_claro.min(restante);
 
-        // padding com zeros à esquerda até o tamanho esperado
+        // trattar padding
         if m_bytes.len() < tam_esperado {
             resultado.extend(std::iter::repeat(0u8).take(tam_esperado - m_bytes.len()));
         }
+        
         resultado.extend_from_slice(&m_bytes);
     }
 
