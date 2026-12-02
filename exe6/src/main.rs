@@ -19,7 +19,24 @@ use rand::{Rng, rng};
 use rand::{SeedableRng, rngs::SmallRng};
 use num_bigint::*;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Write,Error, ErrorKind,BufWriter};
+use std::time::Instant;
+use num_bigint::BigInt;
+
+
+fn salvar_csv(caminho: &str, vetor_arquivo: &[(u64, usize, f64)]) -> std::io::Result<()> {
+    let arquivo = File::create(caminho)?;
+    let mut escritor = BufWriter::new(arquivo);
+
+    writeln!(escritor, "tamanho,run,real_seconds")?;
+
+    for &(threads, run, real_seconds) in vetor_arquivo {
+        writeln!(escritor, "{},{},{:.3}", threads, run, real_seconds)?;
+    }
+
+    escritor.flush()?;
+    Ok(())
+}
 
 fn ler_arquivo(nome_arquivo: &str) -> Result<String,io::Error>{
     let mut conteudo: String = String::new();
@@ -59,9 +76,86 @@ fn eh_primo_forca_bruta(n: u128) -> bool{
     true
 }
 
-fn quebrar_forca_bruta(chave:(&BigInt, &BigInt)){
-    
+
+
+fn abs_diff(a: &BigInt, b: &BigInt) -> BigInt {
+    if a >= b {
+        a - b
+    } else {
+        b - a
+    }
 }
+
+fn g(x: &BigInt, c: &BigInt, n: &BigInt) -> BigInt {
+    (x * x + c) % n
+}
+
+fn pollard_rho(chave: (&BigInt, &BigInt)) -> Option<(BigInt, BigInt)> {
+    let n = chave.0;
+    let um = BigInt::from(1);
+    let dois = BigInt::from(2);
+
+    if *n <= um {
+        return None;
+    }
+    if n % 2 == BigInt::from(0) {
+        return Some((dois, n / BigInt::from(2)));
+    }
+
+    for tentativa in 0..10 {
+        let mut x = BigInt::from(2 + tentativa);
+        let mut y = x.clone();
+        let c = BigInt::from(1 + tentativa);
+        let mut d = um.clone();
+
+        while d == um {
+            x = g(&x, &c, n);
+            let passo_y = g(&y, &c, n);
+            y = g(&passo_y, &c, n);
+
+            let diff = abs_diff(&x, &y);
+            let (mdc, _, _) = euclides_estendido(&diff, n);
+            d = mdc;
+        }
+
+        if &d < n {
+            let q = n / &d;
+            return Some((d, q));
+        }
+    }
+
+    None
+}
+
+fn quebrar_forca_bruta(chave: (&BigInt, &BigInt)) -> Option<(BigInt, BigInt)> {
+    let n = chave.0;
+    let quatro = BigInt::from(4);
+    let zero = BigInt::from(0);
+    let dois = BigInt::from(2);
+
+    if *n < quatro {
+        return None;
+    }
+
+    if n % &dois == zero {
+        let q = n / &dois;
+        return Some((dois, q));
+    }
+
+    let limite = n.sqrt();
+    let mut d = BigInt::from(3);
+
+    while d <= limite {
+        if n % &d == zero {
+            let q = n / &d;
+            return Some((d, q));
+        }
+        d += &dois;
+    }
+
+    None
+}
+
 
 fn modulo_inverso(n: &BigInt, m: &BigInt) -> Option<BigInt> {
     if *m <= BigInt::from(1) {
@@ -191,8 +285,8 @@ fn gerar_primo(tamanho_primos: u64) -> Option<BigInt>{
     Some(primo)
 }
 
-fn gerar_chaves_rsa() -> (BigInt,BigInt,BigInt){
-    let tamanho_primos: u64 = 64;
+fn gerar_chaves_rsa(tamanho_primos: u64) -> (BigInt,BigInt,BigInt){
+    
     let mut r = rng();
     let mut pp: Option<BigInt> = gerar_primo(tamanho_primos);
     while pp == None{
@@ -345,30 +439,68 @@ fn descriptografar_arquivo(arquivo_criptografado: &str, arquivo_saida: &str,chav
     fs::write(arquivo_saida, &bytes_remontados)?;
     Ok(())
 }
+
+
+fn salva_chave(arquivo_saida: &str, chave: (&BigInt, &BigInt)) -> io::Result<()> {
+    let conteudo = format!("{:x}\n{:x}\n", chave.0, chave.1);
+    fs::write(arquivo_saida, conteudo)
+}
+
+fn carrega_chave(arquivo_entrada: &str) -> io::Result<(BigInt, BigInt)> {
+    let conteudo = fs::read_to_string(arquivo_entrada)?;
+    let mut linhas = conteudo.lines();
+
+    let n_str = linhas.next().ok_or_else(|| Error::new(ErrorKind::InvalidData, "arquivo vazio"))?;
+    let exp_str = linhas.next().ok_or_else(|| Error::new(ErrorKind::InvalidData, "falta expoente"))?;
+
+    let n = BigInt::parse_bytes(n_str.trim().as_bytes(), 16).ok_or_else(|| Error::new(ErrorKind::InvalidData, "n invalido"))?;
+    let exp = BigInt::parse_bytes(exp_str.trim().as_bytes(), 16).ok_or_else(|| Error::new(ErrorKind::InvalidData, "expoente invalido"))?;
+
+    Ok((n, exp))
+}
+
 fn main() {
+   
+    let mut vetor_arquivo: Vec<(u64, usize, f64)> = Vec::new();
     let args: Vec<String> = env::args().collect();
     let mut r = rng();
 
+    let v_bits = [8,16,32,64,128,256,512,1024,2048,4096];
     let n:BigInt;
     let e:BigInt;
     let d: BigInt;
 
-    let chave_publica: (&BigInt, &BigInt);
-    let chave_privada: (&BigInt, &BigInt);
+    //Rodar testes
+    println!("Rodando testes gerando chaves");
+    for i in v_bits{
+        println!("primos de {}", i);
+        for j in 1..=1{
+            let inicio = Instant::now();
+            quebrar_forca_bruta(i);
+            vetor_arquivo.push((i,j,inicio.elapsed().as_secs_f64()));
+        }
+    }
+
+    salvar_csv("tempo_salvo_quebrar_chave.txt", &vetor_arquivo);
+
+
+    // let chave_publica: (&BigInt, &BigInt);
+    // let chave_privada: (&BigInt, &BigInt);
+ 
     // Chave publica = (n,e)
     // Chave privada = (n,d)
-    print!("Gerando chaves\n");
-    (n,e,d) = gerar_chaves_rsa();
+    // print!("Gerando chaves\n");
+    // (n,e,d) = gerar_chaves_rsa();
 
-    chave_publica = (&n,&e);
-    chave_privada = (&n, &d);
+    // chave_publica = (&n,&e);
+    // chave_privada = (&n, &d);
 
-    print!("Criptografando\n");
-    criptografar_arquivo("entrada.txt", "saidaTeste.txt", chave_publica);
-    print!("{} \n {} \n {} \n",n,e,d);
+    // print!("Criptografando\n");
+    // criptografar_arquivo("entrada.txt", "saidaTeste.txt", chave_publica);
+    // print!("{} \n {} \n {} \n",n,e,d);
 
-    print!("Descriptografando\n");
-    descriptografar_arquivo("saidaTeste.txt", "saidaLimpa.txt", chave_privada);
+    // print!("Descriptografando\n");
+    // descriptografar_arquivo("saidaTeste.txt", "saidaLimpa.txt", chave_privada);
     // let mut n1 = r.random_bigint(2048);
     // let mut n2 = r.random_bigint(2048);
 
@@ -377,12 +509,24 @@ fn main() {
 
 
     // println!("a == {:?}",a);
+    // if args[1] == "-g"{
+    //        let chave_publica: (&BigInt, &BigInt);
+    //     let chave_privada: (&BigInt, &BigInt);
+    //     let bits: u64 = args[2].parse::<u64>().unwrap();
+        
+    //     (n,e,d) = gerar_chaves_rsa(bits);
 
-
-    // if args[1] == "-c" {
-    //     print!("criptografar");
+    //     chave_publica = (&n,&e);
+    //     chave_privada = (&n, &d);
+    //     salva_chave("key.priv", chave_privada);
+    //     salva_chave("key.pub", chave_publica);
+    // }
+    // else if args[1] == "-c" {
+    //     let (n_pub, e_pub) = carrega_chave(args[2].as_str()).unwrap();
+    //     criptografar_arquivo("entrada.txt", "saida.bin", (&n_pub, &e_pub));
     // }else if args[1] == "-d"{
-    //     print!("descriptografar");
+    //     let (n_pub, e_pub) = carrega_chave(args[2].as_str()).unwrap();
+    //     descriptografar_arquivo("saida.bin", "saidaaaaa.txt", (&n_pub, &e_pub));
     // }else if args[1] == "-qb"{
     //     print!("Querbrar bruto");
     // }else if args[1] == "-qh" {
