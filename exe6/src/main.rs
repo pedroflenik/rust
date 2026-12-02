@@ -368,6 +368,13 @@ fn ler_bytes_arquivo(nome_arquivo: &str) -> io::Result<Vec<u8>> {
     Ok(buffer)
 }
 
+fn tamanhos_bloco(n: &BigInt) -> (usize, usize) {
+    let bits = n.bits() as usize;
+    let tam_claro = (bits - 1) / 8;    
+    let tam_cifrado = (bits + 7) / 8;
+    (tam_claro, tam_cifrado)
+}
+
 fn criptografar_arquivo(nome_arquivo: &str,arquivo_saida: &str, chave:(&BigInt, &BigInt)) -> io::Result<()>{
    
     // 1 - Dividir chunk da mensagem
@@ -375,31 +382,23 @@ fn criptografar_arquivo(nome_arquivo: &str,arquivo_saida: &str, chave:(&BigInt, 
     // 3 - Criptografar
     // 4 - Dar append da parte criptografada  no arquivo de saida.
 
-    let n = chave.0;
     let bytes_arquivo = ler_bytes_arquivo(nome_arquivo)?;
-     let bits = n.bits() as usize;
-    let tam_bloco = (bits - 1) / 8;
-    
+    let (tam_claro, tam_cifrado) = tamanhos_bloco(chave.0);
+    assert!(tam_claro >= 1, "n pequeno demais: use primos maiores");
 
     let mut saida = File::create(arquivo_saida)?;
+    saida.write_all(&(bytes_arquivo.len() as u64).to_be_bytes())?;
 
-    let tamanho_original = bytes_arquivo.len() as u64;
-    saida.write_all(&tamanho_original.to_be_bytes())?;
+    for chunk in bytes_arquivo.chunks(tam_claro) {
+        let m = BigInt::from_bytes_be(Sign::Plus, chunk);
+        let c = criptografar(chave, m);
+        let (_, c_bytes) = c.to_bytes_be();
 
-    for chunk in bytes_arquivo.chunks(tam_bloco){
-        let  m = BigInt::from_bytes_be(Sign::Plus, chunk);
-
-        let criptografado = criptografar(chave, m);
-        let criptografado_bytes  = criptografado.to_bytes_be();
-
-        if criptografado_bytes.1.len() < tam_bloco {
-            saida.write_all(&vec![0u8; tam_bloco - criptografado_bytes.1.len()])?;
+        if c_bytes.len() < tam_cifrado {
+            saida.write_all(&vec![0u8; tam_cifrado - c_bytes.len()])?;
         }
-        saida.write_all(&criptografado_bytes.1)?;
-        
-
+        saida.write_all(&c_bytes)?;
     }
-
     Ok(())
 }
 
@@ -408,35 +407,34 @@ fn descriptografar_arquivo(arquivo_criptografado: &str, arquivo_saida: &str,chav
     let mut entrada = File::open(arquivo_criptografado)?;
     let n = chave_privada.0;
 
+     let (tam_claro, tam_cifrado) = tamanhos_bloco(chave_privada.0);
+
     let mut len_buf = [0u8; 8];
     entrada.read_exact(&mut len_buf)?;
     let tamanho_original = u64::from_be_bytes(len_buf) as usize;
 
-    let tam_bloco_saida = ((n.bits() as usize) + 7) / 8;
-    let mut buf_bloco = vec![0u8; tam_bloco_saida];
-    let mut bytes_remontados: Vec<u8> = Vec::with_capacity(tamanho_original);
+    let mut buf_bloco = vec![0u8; tam_cifrado];
+    let mut resultado: Vec<u8> = Vec::with_capacity(tamanho_original);
 
-    loop {
-        match entrada.read_exact(&mut buf_bloco) {
-            Ok(()) => {
-                let c = BigInt::from_bytes_be(Sign::Plus, &buf_bloco);
-                let m = descriptografar(chave_privada, c);
-                let (_, mut bloco_bytes) = m.to_bytes_be();
+    while resultado.len() < tamanho_original {
+        entrada.read_exact(&mut buf_bloco)?;
+        let c = BigInt::from_bytes_be(Sign::Plus, &buf_bloco);
+        let m = descriptografar(chave_privada, c);
+        let (_, m_bytes) = m.to_bytes_be();
 
-                if bloco_bytes.is_empty() && m == BigInt::from(0) {
-                    bloco_bytes.push(0);
-                }
+        // quantos bytes este bloco deve ter (o último pode ser menor)
+        let restante = tamanho_original - resultado.len();
+        let tam_esperado = tam_claro.min(restante);
 
-                bytes_remontados.extend_from_slice(&bloco_bytes);
-            }
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(e),
+        // padding com zeros à esquerda até o tamanho esperado
+        if m_bytes.len() < tam_esperado {
+            resultado.extend(std::iter::repeat(0u8).take(tam_esperado - m_bytes.len()));
         }
+        resultado.extend_from_slice(&m_bytes);
     }
 
-    bytes_remontados.truncate(tamanho_original);
-
-    fs::write(arquivo_saida, &bytes_remontados)?;
+    resultado.truncate(tamanho_original);
+    fs::write(arquivo_saida, &resultado)?;
     Ok(())
 }
 
@@ -471,17 +469,28 @@ fn main() {
     let d: BigInt;
 
     //Rodar testes
-    println!("Rodando testes gerando chaves");
-    for i in v_bits{
-        println!("primos de {}", i);
-        for j in 1..=1{
-            let inicio = Instant::now();
-            quebrar_forca_bruta(i);
-            vetor_arquivo.push((i,j,inicio.elapsed().as_secs_f64()));
-        }
-    }
+    let chave_publica: (&BigInt, &BigInt);
+    let chave_privada: (&BigInt, &BigInt);
 
-    salvar_csv("tempo_salvo_quebrar_chave.txt", &vetor_arquivo);
+    // print!("Gerando chaves\n");
+    // (n,e,d) = gerar_chaves_rsa(8);
+
+    // chave_publica = (&n,&e);
+    // let mut chave_temporaria: (BigInt, BigInt);
+
+    // println!("Rodando testes gerando chaves");
+    // for i in v_bits{
+    //     println!("primos de {}", i);
+    //     for j in 1..=10{
+    //         let inicio = Instant::now();
+    //         while chave_temporaria != chave_privada
+    //         chave_temporaria = quebrar_forca_bruta(chave_publica).unwrap();
+
+    //         vetor_arquivo.push((i,j,inicio.elapsed().as_secs_f64()));
+    //     }
+    // }
+
+    // salvar_csv("tempo_salvo_quebrar_chave8.txt", &vetor_arquivo);
 
 
     // let chave_publica: (&BigInt, &BigInt);
@@ -507,33 +516,95 @@ fn main() {
     // let a = euclides_estendido(&n1, &n2);
 
 
-
-    // println!("a == {:?}",a);
-    // if args[1] == "-g"{
-    //        let chave_publica: (&BigInt, &BigInt);
-    //     let chave_privada: (&BigInt, &BigInt);
-    //     let bits: u64 = args[2].parse::<u64>().unwrap();
+    if args[1] == "-g"{
+           let chave_publica: (&BigInt, &BigInt);
+        let chave_privada: (&BigInt, &BigInt);
+        let bits: u64 = args[2].parse::<u64>().unwrap();
         
-    //     (n,e,d) = gerar_chaves_rsa(bits);
+        (n,e,d) = gerar_chaves_rsa(bits);
 
-    //     chave_publica = (&n,&e);
-    //     chave_privada = (&n, &d);
-    //     salva_chave("key.priv", chave_privada);
-    //     salva_chave("key.pub", chave_publica);
-    // }
-    // else if args[1] == "-c" {
-    //     let (n_pub, e_pub) = carrega_chave(args[2].as_str()).unwrap();
-    //     criptografar_arquivo("entrada.txt", "saida.bin", (&n_pub, &e_pub));
-    // }else if args[1] == "-d"{
-    //     let (n_pub, e_pub) = carrega_chave(args[2].as_str()).unwrap();
-    //     descriptografar_arquivo("saida.bin", "saidaaaaa.txt", (&n_pub, &e_pub));
-    // }else if args[1] == "-qb"{
-    //     print!("Querbrar bruto");
-    // }else if args[1] == "-qh" {
-    //     print!("Quebrar heuristica");
-    // }else{
-    //     println!("Usage: cargo run -- flag [argumentos]");
-    //     std::process::exit(1);
-    // }
+        chave_publica = (&n,&e);
+        chave_privada = (&n, &d);
+        salva_chave("key.priv", chave_privada);
+        salva_chave("key.pub", chave_publica);
+    }
+    else if args[1] == "-c" {
+        let (n_pub, e_pub) = carrega_chave(args[2].as_str()).unwrap();
+        criptografar_arquivo("entrada.txt", "saida.bin", (&n_pub, &e_pub));
+    }else if args[1] == "-d"{
+        let (n_priv, e_priv) = carrega_chave(args[2].as_str()).unwrap();
+        descriptografar_arquivo("saida.bin", "saidaaaaa.txt", (&n_priv, &e_priv));
+    }else if args[1] == "-qb"{
+        let mut vetor_arquivo: Vec<(u64, usize, f64)> = Vec::new();
+        let _args: Vec<String> = env::args().collect();
+
+        let v_bits: [u64; 6] = [8,16,24,32,48,56];
+        println!("Rodando testes de quebra de chave (força bruta)");
+
+        for i in v_bits {
+            println!("Primos/Módulo de {} bits", i);
+
+            for j in 1..=4 {
+                let (n, e, d_real) = gerar_chaves_rsa(i);
+                let chave_publica = (&n, &e);
+
+                let inicio = Instant::now();
+
+        
+                let (p, q) = quebrar_forca_bruta(chave_publica)
+                    .expect("Falha ao fatorar N");
+
+      
+                let phi = (&p - 1) * (&q - 1);
+                let d_encontrado = modulo_inverso(&e, &phi)
+                    .expect("Falha ao calcular inverso modular");
+
+                let duracao = inicio.elapsed().as_secs_f64();
+
+                assert_eq!(d_encontrado, d_real, "Chave privada recuperada incorreta!");
+
+                vetor_arquivo.push((i, j, duracao));
+            }
+        }
+
+        salvar_csv("tempo_salvo_quebrar_bruto.csv", &vetor_arquivo);
+        println!("Benchmark finalizado!");
+    }else if args[1] == "-qh" {
+        let mut vetor_arquivo: Vec<(u64, usize, f64)> = Vec::new();
+        let _args: Vec<String> = env::args().collect();
+
+        
+        let v_bits: [u64; 5] = [8,16,24,32,48];
+
+        println!("Rodando testes de quebra de chave (força bruta)");
+
+        for i in v_bits {
+            println!("Primos/Módulo de {} bits", i);
+
+            for j in 1..=4 {
+                let (n, e, d_real) = gerar_chaves_rsa(i);
+                let chave_publica = (&n, &e);
+
+                let inicio = Instant::now();
+
+                let (p, q) = pollard_rho(chave_publica).expect("Falha ao fatorar N");
+
+                let phi = (&p - 1) * (&q - 1);
+                let d_encontrado = modulo_inverso(&e, &phi).expect("Falha ao calcular inverso modular");
+
+                let duracao = inicio.elapsed().as_secs_f64();
+
+                assert_eq!(d_encontrado, d_real, "Chave privada recuperada incorreta!");
+
+                vetor_arquivo.push((i, j, duracao));
+            }
+        }
+
+        salvar_csv("tempo_salvo_quebrar_rho.csv", &vetor_arquivo);
+        println!("Benchmark finalizado!");
+        }else{
+            println!("Usage: cargo run -- flag [argumentos]");
+            std::process::exit(1);
+        }
     
 }

@@ -2,8 +2,8 @@ import csv
 import matplotlib.pyplot as plt
 import numpy as np
 
-CAMINHO_DADOS = "tempo_salvo.txt"
-SAIDA_IMAGEM = "grafico_geracao_chaves.png"
+CAMINHO_DADOS = "tempo_salvo_quebrar_chavebruto.csv"
+SAIDA_IMAGEM = "grafico_quebrar_bruto.png"
 
 dados_por_tamanho = {}
 
@@ -31,9 +31,9 @@ plt.scatter(tamanhos, minimos, marker="+", s=70, color="tab:orange", zorder=5, l
 
 plt.xticks(tamanhos, [str(t) for t in tamanhos], rotation=45)
 
-plt.title("Tempo de Execução — Geração de Chaves RSA por Tamanho (bits)")
+plt.title("Tempo quebrar de RSA por Tamanho em bits (bruto)")
 plt.xlabel("Tamanho em bits")
-plt.ylabel("Tempo real (segundos)")
+plt.ylabel("Tempo segundos")
 plt.grid(True, linestyle="--", alpha=0.4)
 plt.legend()
 
